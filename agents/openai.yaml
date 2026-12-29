@@ -1,0 +1,4 @@
+interface:
+  display_name: "Inkdrop Intro"
+  short_description: "Turn a profile into a 30-second ink-drop film — greeting, signature line, color fan, glass bead, icons, surfaces, a button press and a signed sign-off, rendered as offline HTML, PNG stills and a silent MP4."
+  default_prompt: "Use $inkdrop-intro to turn my profile into a 30-second ink-drop intro film. Ask for my greeting, name, role, button label, five surfaces and ink colours, then render the offline player and stills."

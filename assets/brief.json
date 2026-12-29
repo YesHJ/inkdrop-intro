@@ -1,0 +1,13 @@
+{
+  "greeting": "Hello, I’m",
+  "name": "Mira Lin",
+  "role": "motion designer",
+  "action": "Send a note",
+  "surface": ["Cloud", "Soft", "Balanced", "Firm", "Solid"],
+  "ink": "#0c197e",
+  "accent": "#ee6623",
+  "mint": "#78dfd3",
+  "duration": 30.9,
+  "artwork": [null, null, null, null],
+  "signature": "M 40 357 C 170 324 425 36 352 19 C 311 9 141 442 211 349 C 282 258 453 4 414 123 C 380 224 329 369 368 325 C 455 219 573 44 522 174 C 479 280 411 370 495 337 C 557 312 698 202 661 223 C 625 241 580 337 659 295 C 735 253 831 231 899 238"
+}
