@@ -115,7 +115,7 @@ python3 scripts/render.py --out ../../out-ivar --video --width 1440 --fps 60 --s
 ├── scripts/render.py         exporter: HTML, stills, silent MP4
 ├── examples/ivar-quist/      customized copy of the skill used for the launch film
 ├── agents/openai.yaml        interface metadata for Codex-style skill pickers
-└── media/                    overview, eight 1440×1080 stills, intro.mp4, ivar-quist.mp4
+└── media/                    overview, eight 1440×1080 stills, intro.mp4, ivar-quist.mp4, ivar-quist-preview.png
 ```
 
 ## Share it on X
