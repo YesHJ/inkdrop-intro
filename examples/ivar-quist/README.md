@@ -2,6 +2,10 @@
 
 This folder is a copy of the `inkdrop-intro` skill, customized for the [@Ivar_Quist](https://x.com/Ivar_Quist) launch film shipped as [`../../media/ivar-quist.mp4`](../../media/ivar-quist.mp4). It shows the "duplicate the skill and edit the copy" workflow described in [`references/direction.md`](../../references/direction.md).
 
+- **Play it live:** https://yeshj.github.io/inkdrop-intro/examples/ivar-quist/
+- **Standalone file:** [`index.html`](index.html) — the rendered player, one self-contained page (no build step, no network requests)
+- **Project download:** [`Ivar_Quist-project.zip`](Ivar_Quist-project.zip) — this folder's sources (assets, scripts, brief)
+
 ## What changed from the base skill
 
 - `assets/brief.json` — greeting `Hi, I’m`, name `Ivar_Quist`, an empty `role`, button `Say hi on X`, surfaces `Q U I S T`, a custom ink / accent / mint palette, and a custom signature path.

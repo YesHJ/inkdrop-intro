@@ -1,0 +1,977 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>墨滴小传</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #fff; color: #10182e; font: 14px system-ui,sans-serif }
+  main { height: 100vh; height: 100dvh; display: grid; place-items: center;
+    grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0,1fr) 66px }
+  canvas { display:block; width:min(100%, (100dvh - 66px) * 4 / 3); aspect-ratio: 4 / 3; height:auto }
+  nav { display:flex; align-items:center; gap:16px; padding:0 20px; width:min(100%,720px) }
+  button { display:grid; place-items:center; width:40px; height:40px; flex-shrink:0;
+    border:0; border-radius:50%; background:var(--ink); color:white; cursor:pointer }
+  button svg { width:18px; height:18px; fill: currentColor }
+  input { min-width:0; flex:1; cursor:pointer; accent-color:var(--ink) }
+  output { font:12px/1.4 ui-monospace,monospace; font-variant-numeric:tabular-nums }
+  #error { position:absolute; top:20%; text-align:center }
+</style>
+<main>
+  <canvas width="1440" height="1080"></canvas>
+  <nav aria-label="回放">
+    <button aria-label="播放"><svg viewBox="0 0 24 24"><path d="M5 2L22 12L5 22Z"/></svg></button>
+    <input type="range" min="0" value="0" step="0.01" aria-label="时间轴">
+    <output></output>
+  </nav>
+  <p id="error" role="alert" hidden></p>
+</main>
+<script>
+"use strict";
+const cfg = {"greeting": "Hi, I\u2019m", "name": "Ivar_Quist", "role": "", "action": "Say hi on X", "surface": ["Q", "U", "I", "S", "T"], "ink": "#0b197f", "accent": "#fb6624", "mint": "#75e3da", "duration": 30.9, "artwork": [null, null, null, null], "signature": "M 6 106 C 88 34 269 80 356 39 C 391 22 351 5 308 24 C 243 53 202 217 137 269 C 94 304 49 268 111 261 C 199 250 287 337 358 187 C 413 70 519 14 610 41 C 725 75 625 240 497 268 C 403 289 329 256 358 187 C 381 132 457 170 503 223 C 601 336 667 338 900 216"};
+// 所有几何以 1200 × 900 为逻辑尺寸。颜色只在调色处转换，支持逐帧定位。
+const clamp = x => Math.min(1, Math.max(0, x));
+const mix = (a, b, p) => a + (b - a) * p;
+function smooth(a, b, t) {
+  const p = clamp((t - a) / (b - a));
+  return p * p * (3 - 2 * p);
+}
+function blend(a, b, t) {
+  const u = parseInt(a.slice(1), 16), v = parseInt(b.slice(1), 16);
+  return '#' + [16, 8, 0].map(i =>
+    Math.round(mix((u >> i) & 255, (v >> i) & 255, clamp(t))).toString(16).padStart(2, '0')
+  ).join('');
+}
+function stops(gradient, colors) {
+  for (const [p, color] of colors) gradient.addColorStop(p, color);
+  return gradient;
+}
+const TAU = 2 * Math.PI;
+const palette = ['#ffda51','#ffac37','#ff763f','#fa5471','#e948a4',
+                 '#a255f1','#5a6ff8','#42adff','#31dbce'];
+
+// 玻璃球的内层色带随滚动旋转，外层灯箱反射始终朝向左上方。
+// height < 0 时由承载球体的物件单独绘制阴影。
+function orb(x, y, r, color, glass = 0, angle = 0, height = 0, spectrum = 0) {
+  if (r < .05) return;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(r, r);
+  const circle = new Path2D();
+  circle.arc(0, 0, 1, 0, TAU);
+  function coat(paint) { ctx.fillStyle = paint; ctx.fill(circle); }
+  if (height >= 0) {
+    const h = height / r;
+    ctx.save();
+    ctx.translate(.35 + .14*h, .47 + h);
+    ctx.scale(1.55 + h*.22, 1.35 - .61*smooth(0,1,h));
+    ctx.globalAlpha *= .86 / (1 + h);
+    const shadow = blend('#2c2032', color, .48);
+    coat(stops(ctx.createRadialGradient(0,0,0,0,0,1), [
+      [0,shadow+'80'],[.42,shadow+'4a'],[.7,shadow+'18'],[1,shadow+'00']]));
+    ctx.scale(.71, .62);
+    coat(stops(ctx.createRadialGradient(.22,.21,0,.22,.21,.75), [
+      [0, color+'b0'],[.5,color+'45'],[1,color+'00']]));
+    ctx.restore();
+  }
+
+  const cool = parseInt(color.slice(5),16) > parseInt(color.slice(1,3),16);
+  const intense = blend(color, cool ? '#213aff' : '#ffbb34', .78);
+  const shade = blend(color, '#060322', cool ? .55 : .22);
+  if (glass < 1) {
+    coat(stops(ctx.createRadialGradient(.41,.98,.04,.25,.71,1.77), [
+      [0,intense],[.46,color],[.78,shade],[1,color]]));
+  }
+  if (glass > 0) {
+    ctx.save();
+    ctx.clip(circle);
+    ctx.globalAlpha *= glass;
+    coat(stops(ctx.createRadialGradient(-.18,-.2,0,0,0,1), [
+      [0,'#ffffff'],[.65,'#fdfdff'],[.89,'#edf3ff'],[1,'#8390b1']]));
+    ctx.rotate(angle);
+    // 双曲边缘使内部彩带在靠近球面时变窄。色带背面再次透过玻璃显影。
+    const ribbon = new Path2D(
+      'M-1 -.36 C-.84 .61 -.28 .15 .06 -.38 C.43 -.96 .97 -.81 1 .18 ' +
+      'C.86 -.32 .61 .43 .18 .72 C-.44 1.1 -.97 .42 -1 -.36Z');
+    function paintBand(reverse) {
+      ctx.save();
+      if (reverse) { ctx.rotate(Math.PI); ctx.scale(.99,.99); ctx.globalAlpha *= .33; }
+      const band = ctx.createLinearGradient(-.4,-.59,.43,.69);
+      const tones = ['#fc7742','#ffce49','#ffac5b','#ff7587','#ec50aa','#975af8','#6389ff','#40ead8','#4bb9f3'];
+      const tint = ['#1b244d',color,color,'#ffffff',color,color,color,'#ffe7bb','#401e41'];
+      const fraction = [.48,.92,.64,.43,.09,0,.19,.55,.51];
+      tones.forEach((tone, i) => {
+        const base = blend(color, tint[i], fraction[i]);
+        band.addColorStop(i / 8, blend(base, tone, spectrum));
+      });
+      ctx.fillStyle = band;
+      ctx.fill(ribbon);
+      ctx.clip(ribbon);
+      ctx.strokeStyle = '#ffffff50';
+      ctx.lineWidth = .019;
+      ctx.stroke(ribbon);
+      ctx.fillStyle = stops(ctx.createRadialGradient(.05,.06,.11,.04,.05,1), [
+        [0,'#ffffff00'],[.56,'#ffffff00'],[.69,'#ffffff37'],[.91,'#22014e45'],[1,'#211251bb']]);
+      ctx.fillRect(-1,-1,2,2);
+      ctx.restore();
+    }
+    paintBand(true);
+    paintBand(false);
+    ctx.restore();
+  }
+
+  coat(stops(ctx.createRadialGradient(0,0,.57,0,0,1), [
+    [0,'#ffffff00'],[.63,'#ffffff00'],[.87,glass > .5 ? '#ffffff90' : '#ffffff24'],
+    [.98,'#10153f37'],[1,'#14164a80']]));
+  ctx.save();
+  ctx.clip(circle);
+  coat(stops(ctx.createRadialGradient(-.45,-.44,.08,-.45,-.44,.54), [
+    [0,'#ffffff40'],[.52,'#ffffff09'],[1,'#ffffff00']]));
+  ctx.fillStyle = '#fffffffa';
+  ctx.fill(new Path2D('M-.49 -.54 Q-.47 -.59 -.42 -.59 L-.21 -.62 Q-.15 -.63 -.16 -.56 ' +
+    'L-.19 -.37 Q-.2 -.33 -.26 -.33 L-.50 -.31 Q-.54 -.31 -.53 -.36 Z'));
+  ctx.strokeStyle = '#ffffff5a';
+  ctx.lineWidth = .02;
+  ctx.beginPath();
+  ctx.arc(-.02,-.02,.954,.41,1.38);
+  ctx.stroke();
+  ctx.restore();
+  ctx.restore();
+}
+
+// 扇片以同一金属感墨珠为轴。相邻叶片有独立相位，合拢时保持同一个轴心。
+function fan(t, x, y) {
+  if (t <= 6.48 || t >= 9.22) return;
+  const close = smooth(8.46, 9.2, t);
+  const blades = new Path2D();
+  ctx.save();
+  ctx.translate(x,y);
+  for (let i = 0; i < palette.length; i++) {
+    const delay = (8 - i) * .028;
+    const open = smooth(6.48 + delay, 7.16 + delay, t);
+    const tilt = smooth(8.55 - i*.018, 9.15, t);
+    const bounce = .065 * Math.sin(Math.PI * smooth(7.03+delay,7.58+delay,t));
+    const angle = mix(-1.45, (i - 4) * .321, open) * (1 - tilt) - 2.12 * tilt;
+    const length = (325 + 7 * Math.sin(i * .82 + t*5.6)) * (open + bounce) * (1 - smooth(8.97,9.22,t));
+    if (length < .5) continue;
+    const w = 60 * Math.min(1,length/146) * (1-.3 * close);
+    const blade = new Path2D();
+    blade.moveTo(-8,0);
+    blade.quadraticCurveTo(-.65*w,-length*.58,-w,-length);
+    blade.arc(0,-length,w,Math.PI,TAU);
+    blade.quadraticCurveTo(.68*w,-length*.58,8,0);
+    blade.closePath();
+    blades.addPath(blade, new DOMMatrix().rotate(angle * 180 / Math.PI));
+    ctx.save();
+    ctx.rotate(angle);
+    const c = palette[i];
+    const base = blend(c,'#ffffff',.36), edge = blend(c,'#505678',.18);
+    ctx.fillStyle = stops(ctx.createLinearGradient(-w,0,w,0), [
+      [0,base+'ba'],[.14,c+'94'],[.7,edge+'79'],[.92,c+'a4'],[1,base+'ce']]);
+    const scale = canvas.width / 1200;
+    ctx.shadowColor = c+'55';
+    ctx.shadowOffsetX = 11*scale;
+    ctx.shadowOffsetY = 9*scale;
+    ctx.shadowBlur = 21*scale;
+    ctx.fill(blade);
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = '#ffffff8a';
+    ctx.lineWidth = 1.8;
+    ctx.stroke(blade);
+    ctx.fillStyle = stops(ctx.createLinearGradient(0,-length-w,0,0), [
+      [0,'#ffffffaa'],[.12,'#ffffff0a'],[.54,c+'22'],[1,edge+'bb']]);
+    ctx.fill(blade);
+    ctx.restore();
+  }
+  ctx.clip(blades, 'nonzero');
+  const sweep = -520 + 710*smooth(6.9,8.5,t);
+  ctx.rotate(-.47);
+  ctx.fillStyle = '#ffffff37';
+  ctx.fillRect(-620,sweep-11,1240,30);
+  ctx.fillRect(-620,sweep+29,1240,5);
+  ctx.restore();
+}
+
+// 画一次笔迹。路径按弧长重采样，摄像机、笔锋和玻璃球共用同一组坐标。
+let stroke, crest, stepLength;
+const samples = 1680;
+const releaseAt = .618;
+const typeface = '"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif';
+function prepareStroke() {
+  const guide = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  guide.setAttribute('d', cfg.signature);
+  const length = guide.getTotalLength();
+  if (!(length > 0)) throw new Error('手写路径没有长度，请提供有效的 SVG 路径');
+  const raw = Array.from({length:samples+1}, (_,i) => guide.getPointAtLength(length*i/samples));
+  const xs = raw.map(p => p.x), ys = raw.map(p => p.y);
+  const left = Math.min(...xs), top = Math.min(...ys);
+  const w = Math.max(...xs)-left, h = Math.max(...ys)-top;
+  const k = Math.min(828/w, 308/h);
+  stepLength = k * length / samples;
+  stroke = raw.map(({x,y},i) => {
+    const a = raw[Math.max(0,i-1)], b = raw[Math.min(samples,i+1)];
+    const angle = Math.atan2(b.y-a.y,b.x-a.x);
+    const pressure = Math.pow((1+Math.sin(angle))*.5, 2);
+    const width = (2.1 + 13*pressure) * (.13+.87*smooth(0,56,i)) *
+      (.08+.92*smooth(samples,samples-92,i));
+    return {x:600+k*(x-left-w/2), y:390+k*(y-top-h/2), angle, width};
+  });
+  const pressure = stroke.map(pt => pt.width);
+  stroke.forEach((pt,i) => {
+    const local = pressure.slice(Math.max(0,i-4),i+5);
+    pt.width = local.reduce((total,w) => total + w,0) / local.length;
+  });
+  // 第一处高点用作扇轴，不预设个人笔迹的绝对坐标。
+  let highest = Math.floor(samples*.115);
+  for (let i=highest+1; i<=samples*.33; i++) if (stroke[i].y < stroke[highest].y) highest = i;
+  crest = highest / samples;
+}
+function point(p) {
+  const n = clamp(p)*samples, i = Math.min(samples-1,Math.floor(n));
+  const a=stroke[i], b=stroke[i+1];
+  return {x:mix(a.x,b.x,n-i), y:mix(a.y,b.y,n-i), angle:a.angle, width:a.width};
+}
+function drawStroke(p, anchor, x, y, zoom, tipRadius=0, stretch=0) {
+  if (p <= 0) return;
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.scale(zoom,zoom);
+  ctx.translate(-anchor.x,-anchor.y);
+  const end = p*samples;
+  // 两条边跟随切线法向，下降笔画加压，收锋处逐渐转细。
+  const path = new Path2D();
+  function side(v,s,n) {
+    // 沿已有曲线逐渐加宽笔根，弯道处不会露出第二条直尾。
+    let r = v.width*.5;
+    if (stretch) {
+      const d = (end-n)*stepLength*zoom/tipRadius;
+      const u = clamp(1 - d/2.7);
+      r = mix(r, Math.max(r, tipRadius / zoom * Math.min(.8,u*u*1.19)), stretch);
+    }
+    path.lineTo(v.x - s*r*Math.sin(v.angle), v.y + s*r*Math.cos(v.angle));
+  }
+  for (let i=0; i<end; i++) side(stroke[i],1,i);
+  side(point(p),1,end); side(point(p),-1,end);
+  for (let i=Math.ceil(end)-1; i>=0; i--) side(stroke[i],-1,i);
+  path.closePath();
+  ctx.fillStyle = cfg.ink;
+  ctx.fill(path);
+  ctx.restore();
+}
+
+// 连接球和笔迹末端，尾部半径与笔画粗细相接。高光仍在世界坐标的左上方。
+function nib(x,y,r,angle,amount,color,letter=false) {
+  if (letter && amount > 0) {
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.rotate(angle);
+    const len = r*(.95+.62*amount);
+    const tip = 14;
+    ctx.beginPath();
+    ctx.moveTo(-len,tip);
+    ctx.bezierCurveTo(-r*1.1,tip,-r*.88,r*.69,-r*.18,r*.74);
+    ctx.lineTo(-r*.18,-r*.74);
+    ctx.bezierCurveTo(-r*.88,-r*.69,-r*1.1,-tip,-len,-tip);
+    ctx.closePath();
+    ctx.fillStyle = stops(ctx.createLinearGradient(-len,0,0,0), [
+      [0,cfg.ink],[.68,color],[1,blend(color,'#000020',.35)]]);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.rotate(angle);
+  ctx.scale(1+.23*amount,1-.14*amount);
+  ctx.rotate(-angle);
+  orb(0,0,r,color);
+  ctx.restore();
+}
+function greeting() {
+  ctx.font = '500 216px ' + typeface;
+  const fontSize = Math.min(216, 216*764/ctx.measureText(cfg.greeting).width);
+  ctx.font = '500 ' + fontSize + 'px ' + typeface;
+  const m = ctx.measureText(cfg.greeting);
+  const x = 600 - (m.width+126)/2;
+  const y = 450 + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent)/2;
+  return {x,y,w:m.width, dotX:x+m.width+76};
+}
+function drawInk(t) {
+  const mark = greeting();
+  if (t < 3.82) {
+    const grow = smooth(.54,1.19,t);
+    const reveal = smooth(1.05,2.91,t);
+    const pinch = smooth(2.65,3.12,t);
+    const zoom = 1 + .38 * Math.sin(Math.PI*reveal);
+    const shrink = smooth(1.1,1.94,t);
+    const r = 27 + 158*grow - 115*shrink - 26*pinch;
+    const localX = mix(mark.x-9,mark.dotX,reveal);
+    // 先把镜头放在墨珠上，再拉开到问候语的完整宽度。
+    const x = mix(600,localX,smooth(1.04,2.94,t));
+    ctx.save();
+    ctx.translate(x,450);
+    ctx.scale(zoom,zoom);
+    ctx.translate(-localX,-450);
+    if (reveal > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(-200,0,localX+200,900);
+      ctx.clip();
+      ctx.fillStyle = cfg.ink;
+      ctx.fillText(cfg.greeting,mark.x,mark.y);
+      ctx.restore();
+    }
+    const stretch = smooth(1.07,1.66,t)*(1-smooth(2.67,3.16,t));
+    nib(localX,450,r,0,stretch,cfg.ink,true);
+    ctx.restore();
+    return;
+  }
+
+  const climb = smooth(3.82,6.56,t);
+  const roll = smooth(9.08,11.48,t);
+  const p = crest*climb + (releaseAt-crest)*roll;
+  const anchor = point(p);
+  const glide = smooth(3.82,5.94,t);
+  const rise = smooth(5.12,6.54,t);
+  const spin = smooth(8.66,9.66,t);
+  const zoom = 1 + 1.82*glide - .82*rise + 1.01*spin;
+  const x = mix(mark.dotX,600,glide) + 42*Math.sin(roll*TAU);
+  const y = 450 - 115*glide + 242*rise - 127*spin - 45*Math.sin(roll*TAU);
+  const drift = smooth(11.24,11.86,t);
+  const ax = x-1020*drift, ay = y+825*drift;
+  // 让问候语和第一笔在同一世界坐标系下滑出画面。
+  if (t < 6.58) {
+    ctx.save();
+    ctx.globalAlpha = 1-smooth(5,5.76,t);
+    ctx.translate(ax+(stroke[0].x-anchor.x)*zoom,ay+(stroke[0].y-anchor.y)*zoom);
+    ctx.scale(zoom,zoom);
+    ctx.fillStyle = cfg.ink;
+    ctx.fillText(cfg.greeting,mark.x-mark.dotX,mark.y-450);
+    ctx.restore();
+  }
+  const pull = smooth(3.83,4.24,t) * (1-smooth(6.08,6.54,t));
+  const glass = smooth(9.1,9.68,t);
+  const jump = smooth(11.24,11.71,t);
+  const center = smooth(11.65,12.52,t);
+  const bx = x + 149*jump*(1-center);
+  const by = y - 130*jump*(1-center);
+  const radius = 44 + 14*pull - 9*rise + 37*spin +
+    161*smooth(11.39,11.96,t) - 167*smooth(12.04,12.55,t);
+  const orange = smooth(11.78,12.42,t);
+  drawStroke(p,anchor,ax,ay,zoom,radius,pull);
+  fan(t,x,y);
+  if (t <= 9.1) nib(x,y,radius,anchor.angle,pull,cfg.ink);
+  else orb(bx,by,radius,blend(cfg.ink,cfg.accent,orange),
+    glass*(1-smooth(12.23,12.55,t)), -.23+(t-9.1)*4.28,
+    148*jump*(1-center), 1-orange);
+}
+function drawSignOff(t) {
+  const start = smooth(24.95,25.45,t);
+  const progress = smooth(25.39,27.04,t);
+  const p = mix(releaseAt,1,progress);
+  const anchor = point(p);
+  const pullback = smooth(25.63,27.13,t);
+  const zoom = mix(3.25,1,pullback);
+  const x = mix(600,anchor.x,pullback);
+  const y = mix(450,anchor.y,pullback);
+  // 墨滴沿账号前进，再落到 Quist 的 i 上，收成一个橙色点。
+  const release = smooth(26.75,27.26,t);
+  const sign = smooth(27.05,28.06,t);
+  const land = smooth(28.04,28.55,t);
+  const color = blend(cfg.accent,cfg.ink,start*(1-release));
+  const label = '@' + cfg.name;
+  ctx.font = '600 65px ' + typeface;
+  const measure = text => ctx.measureText(text).width;
+  const len = measure(label), baseline = 657;
+  const nameX = 600-len/2;
+  const beforeI = label.slice(0,label.lastIndexOf('i'));
+  const iMid = nameX + measure(beforeI) + measure('i')/2;
+  const iTop = baseline - ctx.measureText('i').actualBoundingBoxAscent + .5;
+  const px = mix(mix(x,nameX + len*sign + 14,release), iMid,land);
+  const py = mix(mix(240,450,start),y,pullback);
+  const dy = mix(mix(py,baseline-5,release)-67*Math.sin(Math.PI*sign),iTop,land)
+     - 70*Math.sin(Math.PI*land);
+  ctx.save();
+  ctx.globalAlpha = smooth(26.99,27.17,t);
+  ctx.beginPath();
+  ctx.rect(nameX-8,baseline-85, 8+(len+7)*sign,116);
+  ctx.clip();
+  ctx.fillStyle = cfg.ink;
+  ctx.fillText(label,nameX,baseline);
+  // 以当前字体实际字高清除原生 i 的点，保留竖笔。
+  ctx.fillStyle = '#fff';
+  const iBar = baseline - ctx.measureText('x').actualBoundingBoxAscent - 1;
+  ctx.fillRect(iMid-9,iTop-11,18,iBar-iTop+11);
+  ctx.restore();
+  const r = mix(48 + 39*Math.sin(Math.PI*start),8,smooth(25.41,27.2,t));
+  const pressure = smooth(25.22,25.64,t)*(1-release);
+  if (start > 0) drawStroke(p,anchor,x,y+(1-start)*965,zoom,r,pressure);
+  nib(px,dy,r,anchor.angle,pressure,color);
+}
+
+// artwork[0..3] 可分别传已解码的 Image，按中心裁方、圆角显示。null 使用下方原创图标。
+// 自带作品配套手绘线条；导入图片先勾画相框，避免误配默认图标。
+function drawIcons(t) {
+  const c = ctx, orange = cfg.accent, tau = Math.PI * 2;
+  const tile = 'M0 -94 H50 Q94 -94 94 -50 V50 Q94 94 50 94 H-50 Q-94 94 -94 50 V-50 Q-94 -94 -50 -94 Z';
+  const outlines = [
+    [tile, 'M-37 -42 L-54 40 M-18 -1 A34 34 0 1 1 -18 -.9 M19 0 L53 46'],
+    ['M0 -94 H38 Q44 -94 44 -88 V-45 L66 15 L0 104 L-66 15 L-44 -45 V-88 Q-44 -94 -38 -94 Z',
+     'M-44 -45 H44 M0 104 V23 A11 11 0 1 1 .1 23'],
+    ['M0 -92 H35 V-50 L60 -68 L119 -33 L32 84 Q0 115 -32 84 L-119 -33 L-60 -68 L-35 -50 V-92 Z',
+     'M-35 -50 V72 Q-35 94 0 94 Q35 94 35 72 V-50 M-35 -24 H35 M0 55 A10 10 0 1 1 -.1 55'],
+    [tile, 'M-63 -15 L-8 -55 Q0 -61 8 -55 L63 -15 V50 H-63 Z M-63 -15 L0 24 L63 -15'],
+  ];
+  artwork.forEach((image,i) => {
+    if (image) outlines[i] = [tile, 'M-61 45 L-21 3 L9 35 L35 10 L62 45 Z M39 -48 A13 13 0 1 1 38.9 -48'];
+  });
+  const pulse = (p, a, b) => Math.sin(Math.PI * smooth(a, b, p));
+  const split = smooth(12.55, 12.91, t), join = smooth(15.72, 16.15, t);
+  const unit = Math.hypot(c.getTransform().a, c.getTransform().b);
+  function gradient(x, y, X, Y, ...colors) {
+    const g = c.createLinearGradient(x, y, X, Y);
+    colors.forEach((color, i) => g.addColorStop(i / (colors.length - 1), color));
+    return g;
+  }
+  function paint(path, color, edge, w = 1) {
+    if (typeof path === 'string') path = new Path2D(path);
+    c.fillStyle = color;
+    c.fill(path);
+    if (edge) { c.lineWidth = w; c.strokeStyle = edge; c.stroke(path); }
+  }
+  function box(x, y, w, h, r, ...style) {
+    const p = new Path2D(); p.roundRect(x, y, w, h, r); paint(p, ...style);
+  }
+  function dot(x, y, r, ...style) {
+    const p = new Path2D(); p.arc(x, y, r, 0, tau); paint(p, ...style);
+  }
+  function lift(blur, y, color, draw) {
+    c.save();
+    c.shadowColor = color; c.shadowBlur = blur * unit; c.shadowOffsetY = y * unit;
+    draw(); c.restore();
+  }
+  const silver = () => gradient(-48, 0, 48, 0, '#716e68', '#fff', '#cdcac5', '#fbfbff', '#817a75');
+  function base(dark) {
+    const bg = dark ? ['#444452', '#12121b', '#242125'] : ['#ffb36d', orange, '#cf4821'];
+    lift(20, 17, dark ? '#382c2d38' : orange + '61', () =>
+      box(-94, -92, 188, 190, 46, dark ? '#100e15' : '#b94719'));
+    box(-94, -94, 188, 188, 46, gradient(-45, -95, 56, 105, ...bg), '#0002');
+    box(-91, -91, 182, 182, 43, '#fff0', gradient(0, -91, 0, 91, '#fffb', '#fff0', '#fff4'), 1.7);
+  }
+  // 与工作区 IvarQuist 字标相同的 IQ 几何轮廓，动态加上铝质倒角和掠光。
+  function monogram(p) {
+    base(true);
+    c.save();
+    c.beginPath();
+    c.roundRect(-94,-94,188,188,46);
+    c.clip();
+    const sheen = pulse(p,.06,.93);
+    const wash = c.createRadialGradient(14,88,0,14,88,146);
+    wash.addColorStop(0,'#355affc9');
+    wash.addColorStop(.6,'#1f32bb50');
+    wash.addColorStop(1,'#07125700');
+    c.fillStyle = wash;
+    c.fillRect(-94,-94,188,188);
+    c.translate(-64, -50 - 5*sheen);
+    c.scale(2.49,2.49);
+    const letterI = new Path2D('M7 3h8L8 36H0z');
+    const letterQ = new Path2D();
+    letterQ.arc(32,19.5,17.35,0,tau);
+    letterQ.moveTo(41.65,19.5);
+    letterQ.arc(32,19.5,9.65,0,-tau,true);
+    const tail = new Path2D('M28 20h10l14 18H42z');
+    const block = (col) => {
+      paint(letterI,col); paint(letterQ,col); paint(tail,col);
+    };
+    c.save();
+    c.translate(.2,1.2);
+    lift(8,7,'#030624d0',()=>block('#7883ac'));
+    c.restore();
+    const at = -8 + 77 * smooth(.08,.82,p);
+    block(gradient(at-44,-18,at+26,29,'#a8b1ce','#ffffff','#ccd8f2','#fcfcff','#b4c4db'));
+    c.restore();
+    const dotX = 46 - 8 * sheen;
+    lift(12,1,orange,()=>dot(dotX,-53,6+2*sheen,gradient(dotX-3,-59,dotX+3,-47,'#ffc790',orange)));
+  }
+  function nib(p) {
+    c.rotate(.58 + .19 * Math.sin(p * tau * 1.7) * (1 - p));
+    lift(13, 11, '#893c2244', () => {
+      box(-44, -94, 88, 62, 13, gradient(-44, 0, 44, 0, '#14131c', '#464753', '#10101e', '#38343a'));
+      paint('M-42 -44 L-66 15 L0 104 L66 15 L42 -44 Z',
+        gradient(-65, 15, 60, -5, '#d0491c', orange, '#ffb355', orange, '#c33b19'), '#be4d22', 1.5);
+    });
+    paint('M-42 -43 L-66 15 L0 104 L-49 11 Z', '#fff6');
+    paint('M42 -43 L66 15 L0 104 L52 11 Z', '#8c230933');
+    paint('M-2 10 L0 103 L2 10 Z', '#6b290e');
+    dot(0, 10, 11, '#301914', '#ffcb8d', 2);
+    box(-48, -54, 96, 14, 5, silver(), '#0003');
+    box(-43, -63, 86, 3, 1, silver());
+  }
+  function swatches(p) {
+    c.translate(0, 65);
+    const spread = .57 + .18 * pulse(p, 0, .94);
+    [ ['#8e2c56','#ed5876','#ffb49e'], ['#e58612','#ffc037','#ffe299'], [orange,'#ff9659','#ffd4b7'] ]
+      .forEach((colors, j) => {
+        c.save(); c.rotate([-spread, spread, .13 * Math.sin(p * tau)][j]);
+        lift(12, 8, '#80402d44', () => box(-36, -156, 72, 185, 13, '#fffdf9', '#c5b6ad', 1.5));
+        colors.forEach((color, k) => box(-31, -150 + k * 41, 62, 39, 4,
+          gradient(-30, -150, 30, 15, color, color, '#fff7e5')));
+        c.restore();
+      });
+    dot(0, 0, 13, gradient(-10, -10, 10, 10, '#ad9b8a', '#fff', '#8e7d74'), '#948e86');
+    dot(0, 0, 6, '#726557');
+  }
+  function letter(p) {
+    base(false);
+    lift(9, 8, '#80240566', () => paint('M-64 -13 L-9 -54 Q0 -62 9 -54 L64 -13 V49 H-64 Z', '#ac3e16'));
+    c.save(); c.translate(0, -34 * pulse(p, .08, .98));
+    box(-51, -43, 102, 82, 7, gradient(0, -43, 0, 27, '#fff', '#ecdcd2'));
+    paint('M0 -20 C-15 -39 -34 -17 0 5 C34 -17 15 -39 0 -20', orange);
+    c.restore();
+    paint('M-64 -13 L0 23 L64 -13 V42 Q64 53 53 53 H-53 Q-64 53 -64 42 Z',
+      gradient(-62, 18, 62, 18, '#fff', '#c7afa2', '#fff'));
+    paint('M-63 48 L-8 13 Q0 8 8 13 L63 48 Q61 53 53 53 H-53 Q-61 53 -63 48',
+      gradient(0, 11, 0, 53, '#fff', '#e5dfda'), '#fff9');
+  }
+  function sketch(i, u) {
+    c.save(); c.lineCap = c.lineJoin = 'round'; c.strokeStyle = orange; c.lineWidth = 5;
+    outlines[i].forEach((d, j) => {
+      const v = j ? smooth(.52, 1, u) : smooth(0, .52, u);
+      if (!v) return;
+      // 分笔取样，避免在各个 M 指令之间留下连线。
+      const strokes = d.split(/(?=M)/).map(segment => {
+        const node = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        node.setAttribute('d', segment);
+        return [node, node.getTotalLength()];
+      });
+      let left = v * strokes.reduce((total, [, length]) => total + length, 0);
+      for (const [node, length] of strokes) {
+        if (left <= 0) break;
+        const end = Math.min(length, left);
+        c.beginPath();
+        for (let k = 0; k < end; k += 4) {
+          const a = node.getPointAtLength(k);
+          c.lineTo(a.x + Math.sin(k * .12), a.y + Math.sin(k * .075));
+        }
+        const tip = node.getPointAtLength(end);
+        c.lineTo(tip.x, tip.y); c.stroke();
+        if (left < length) dot(tip.x, tip.y, 7, orange);
+        left -= length;
+      }
+    });
+    c.restore();
+  }
+  const render = [monogram, nib, swatches, letter];
+  for (let i = 0; i < 4; i++) {
+    const x = (i - 1.5) * 260, offset = i * .045;
+    const u = clamp((t - 12.94 - offset) / .87);
+    const fill = smooth(13.84 + offset, 14.26 + offset, t);
+    const p = clamp((t - 14.32 - offset) / 1.2);
+    const size = (1 + .07 * pulse(fill, .54, 1)) * (1 - smooth(0, .7, join));
+    if (u > 0 && size > 0) {
+      c.save(); c.translate(600 + x * (1 - join), 450); c.scale(size, size);
+      if (fill < 1) {
+        c.save(); c.globalAlpha = 1 - fill; if (i === 1 && !artwork[i]) c.rotate(.58); sketch(i, u); c.restore();
+        c.beginPath(); c.arc(0, 0, 170 * fill, 0, tau); c.clip();
+      }
+      if (fill > 0) {
+        const image = typeof artwork !== 'undefined' && artwork[i];
+        if (image) {
+          const s = Math.min(image.naturalWidth, image.naturalHeight);
+          c.rotate(.06 * Math.sin(p * tau)); base(false);
+          c.beginPath(); c.roundRect(-94, -94, 188, 188, 46); c.clip();
+          c.drawImage(image, (image.naturalWidth - s) / 2, (image.naturalHeight - s) / 2, s, s, -94, -94, 188, 188);
+        } else render[i](p);
+      }
+      c.restore();
+    }
+    if (u < .02 && (i === 0 || split > 0)) {
+      c.save(); if (i) c.globalAlpha = smooth(0, .16, split);
+      const angle = i === 1 && !artwork[i] ? .58 : 0;
+      orb(600 + (x + 94 * Math.sin(angle)) * split,
+        450 - 94 * Math.cos(angle) * split - 28 * Math.sin(Math.PI * split),
+        mix(66, 13, split) * (1 - smooth(0, .02, u)), orange);
+      c.restore();
+    }
+    if (join > .16 && (i === 0 || join < 1)) {
+      c.save(); if (i) c.globalAlpha = 1 - smooth(.88, 1, join);
+      orb(600 + x * (1 - join), 450, 66 * smooth(.16, .63, join), orange);
+      c.restore();
+    }
+  }
+}
+
+// 一次触键同时驱动键程、球心、反射、打字。所有位置按绝对秒数计算。
+function drawSurface(t) {
+  const hits = [16.78, 17.36, 17.92, 18.47, 19.04];
+  const colors = [cfg.accent, '#fc6371', '#a16aff', '#4e83ff', cfg.mint];
+  const X = i => 600 + (i - 2) * 176;
+  const push = smooth(19.72, 20.56, t);
+  const zoom = Math.pow(18, push);
+  const rise = smooth(16.15, 16.62, t);
+  const travel = hits.map(hit => {
+    const dt = t - hit;
+    const up = Math.max(0, dt - .1);
+    return 23 * smooth(0, .068, dt) * Math.exp(-up * 14) * Math.cos(up * 21);
+  });
+  let x = 600, lift = 0, color = colors[0], contact = 0;
+  hits.forEach((hit, i) => {
+    const start = i ? hits[i-1] + .17 : 16.15;
+    const u = clamp((t - start) / (hit - start));
+    const slide = mix(u, smooth(0, 1, u), .39);
+    x = mix(x, X(i), slide);
+    lift += 4 * u * (1-u) * [169, 97, 109, 88, 109][i];
+    color = blend(color, colors[i], smooth(.06, .88, u));
+    contact += travel[i] * Math.exp(-((x-X(i))**2)/4800);
+  });
+  const y = mix(450, 342, rise) + contact - lift;
+  const unit = ctx.getTransform().a;
+  function haze(cx, cy, rx, ry, tint) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(rx, ry);
+    ctx.fillStyle = stops(ctx.createRadialGradient(0,0,0,0,0,1), [
+      [0,tint], [.56,tint.slice(0,7)+'24'], [1,tint.slice(0,7)+'00']]);
+    ctx.fillRect(-1,-1,2,2);
+    ctx.restore();
+  }
+  function key(i) {
+    const enter = smooth(16.29 + i*.039, 16.68 + i*.039, t);
+    if (!enter) return;
+    const drop = travel[i];
+    const tint = colors[i];
+    const light = smooth(0,20,drop);
+    ctx.save();
+    ctx.globalAlpha = enter;
+    ctx.translate(X(i), 424 + 84*(1-enter));
+    ctx.scale(.87+.13*enter, .74+.26*enter);
+    // 下沿的遮蔽阴影固定在桌面，按下时只压缩键帽裙边的可见高度。
+    haze(8,104,116,38,'#14193461');
+    const skirt = new Path2D();
+    skirt.moveTo(-69,-40+drop);
+    skirt.quadraticCurveTo(-80,-31+drop,-83,86);
+    skirt.quadraticCurveTo(-84,103,-66,105);
+    skirt.quadraticCurveTo(0,110,66,105);
+    skirt.quadraticCurveTo(84,103,83,86);
+    skirt.quadraticCurveTo(80,-31+drop,69,-40+drop);
+    skirt.closePath();
+    ctx.fillStyle = stops(ctx.createLinearGradient(-83,0,83,0), [
+      [0,'#8b8c96'],[.042,'#cbccd3'],[.095,'#eeeff4'],[.24,'#e8e9ee'],
+      [.83,'#e1e2e8'],[.935,'#d2d4dd'],[.982,'#b3b6c1'],[1,'#808598']]);
+    ctx.save();
+    ctx.shadowColor = '#17192b2a';
+    ctx.shadowBlur = 16*unit;
+    ctx.shadowOffsetY = 12*unit;
+    ctx.fill(skirt);
+    ctx.restore();
+    ctx.fillStyle = stops(ctx.createLinearGradient(0,47+drop,0,109),[
+      [0,'#ffffffaa'],[.42,'#ecedf000'],[.83,'#16172b1a'],[.94,'#1c1a312f'],[1,'#ffffff77']]);
+    ctx.fill(skirt);
+    ctx.translate(0,drop);
+    const face = new Path2D();
+    face.moveTo(-56,-56);
+    face.quadraticCurveTo(0,-59,56,-56);
+    face.quadraticCurveTo(71,-56,72,-41);
+    face.lineTo(77,39);
+    face.quadraticCurveTo(78,57,60,59);
+    face.quadraticCurveTo(0,63,-60,59);
+    face.quadraticCurveTo(-78,57,-77,39);
+    face.lineTo(-72,-41);
+    face.quadraticCurveTo(-71,-56,-56,-56);
+    face.closePath();
+    ctx.fillStyle = stops(ctx.createLinearGradient(0,-57,0,60),[
+      [0,'#ffffff'],[.045,'#f3f4f8'],[.19,'#eceef4'],[.91,'#fffffe'],[1,'#f4f4f7']]);
+    ctx.fill(face);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = stops(ctx.createLinearGradient(0,-58,0,62),[
+      [0,'#dadce7'],[.74,'#fafbff'],[1,'#ffffff']]);
+    ctx.stroke(face);
+    ctx.clip(face);
+    ctx.fillStyle = tint + Math.round(40*light).toString(16).padStart(2,'0');
+    ctx.fill(face);
+    // 球落在键帽后半部，前排刻字始终可见。
+    const dx = x - X(i);
+    ctx.save();
+    ctx.globalAlpha *= .96 - .68*clamp(lift/110);
+    haze(dx+10+.15*lift,-16,74+.18*lift,36,'#17152e5e');
+    haze(dx+13,-15,54,24,color+'99');
+    haze(dx+20,-12,23,9,'#ffffffeb');
+    ctx.restore();
+    ctx.scale(1,.82);
+    ctx.font = '600 47px "Helvetica Neue",Arial,sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(cfg.surface[i],0,47);
+    ctx.fillStyle = blend(cfg.ink,'#101328',.31);
+    ctx.fillText(cfg.surface[i],0,45);
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.translate(mix(x,600,push), mix(y,450,push));
+  ctx.scale(zoom,zoom);
+  ctx.translate(-x,-y);
+  if (zoom < 13) hits.forEach((_,i) => key(i));
+  orb(x,y,66,color,smooth(16.15,16.57,t), (x-600)/66 + .5 + push*1.6,
+    t < 16.45 ? lift : -1);
+  ctx.restore();
+
+  ctx.save();
+  ctx.globalAlpha = smooth(16.46,16.82,t) * (1-smooth(19.72,19.92,t));
+  ctx.fillStyle = cfg.ink;
+  ctx.font = '600 55px "Helvetica Neue",Arial,sans-serif';
+  const label = '@' + cfg.name;
+  const count = hits.filter(h => t >= h + .034).length;
+  const typed = label.slice(0, label.length-hits.length+count);
+  const next = ctx.measureText(typed).width;
+  const u = count ? smooth(0,.11,t-hits[count-1]-.034) : 1;
+  const w = mix(ctx.measureText(typed.slice(0,-1)).width,next,u);
+  ctx.fillText(typed,600-w/2,664);
+  ctx.fillStyle = count ? colors[count-1] : cfg.accent;
+  ctx.globalAlpha *= 1 - smooth(19.24,19.42,t);
+  ctx.fillRect(608-w/2+next,620,4,53);
+  ctx.globalAlpha = smooth(20.26,20.55,t);
+  ctx.fillStyle = cfg.mint;
+  ctx.fillRect(0,0,1200,900);
+  ctx.restore();
+}
+
+// 镜头以中央像素为锚点，所有状态均由时间推导，可直接跳帧。
+function drawButton(t) {
+  ctx.save();
+  ctx.translate(600, 450);
+  const zoom = Math.pow(150, 1 - smooth(20.6, 21.53, t));
+  const press = Math.sin(Math.PI * smooth(21.87, 22.16, t));
+  const kick = Math.sin(Math.PI * smooth(24.06, 24.48, t));
+  const scale = zoom * (1 - .06 * press + .08 * kick) * (1 - smooth(24.36, 24.74, t));
+  ctx.scale(scale, scale);
+
+  // 按字素单独起飞，保留组合字符。退场宽度跟随各字的实际字宽。
+  const text = cfg.action;
+  const chars = typeof Intl.Segmenter === 'function'
+    ? Array.from(new Intl.Segmenter().segment(text), s => s.segment) : Array.from(text);
+  const font = size => `800 ${size}px "Helvetica Neue", Arial, "PingFang SC", sans-serif`;
+  ctx.font = font(84);
+  const natural = chars.reduce((w, ch) => w + ctx.measureText(ch).width, 0);
+  const size = 84 * Math.min(1, 660 / Math.max(1, natural));
+  ctx.font = font(size);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const radius = 112;
+  let advance = 0;
+  const letters = chars.map((ch, i) => {
+    const w = ctx.measureText(ch).width;
+    const start = 22.03 + .98 * (chars.length - 1 - i) / Math.max(1, chars.length - 1);
+    const x = advance + w / 2;
+    advance += w;
+    return {ch, w, x, start};
+  });
+  function halfWidth(time) {
+    const remaining = letters.reduce((a, l) => a + l.w * (1 - smooth(l.start, l.start + .19, time)), 0);
+    return radius + remaining / 2 + 40 * (1 - smooth(23, 23.36, time));
+  }
+  const half = halfWidth(t);
+  const planeX = radius - half;
+  const body = new Path2D();
+  body.roundRect(-half, -radius, 2 * half, 2 * radius, radius);
+  const reveal = smooth(21.02, 21.34, t);
+  const fill = smooth(22, 23.36, t);
+  const load = smooth(23.46, 24.1, t);
+  const mint = cfg.mint;
+  const dark = '#101314';
+  ctx.save();
+  ctx.clip(body);
+  ctx.fillStyle = dark;
+  ctx.fill(body);
+
+  // 从单个发亮的格子拉远。点阵随发信进度涨起，再向纸飞机旋入。
+  const colors = Array.from({length: 48}, (_, i) => blend('#242527', mint, i / 47));
+  const macro = 1 - smooth(20.78, 21.16, t);
+  const cols = Math.ceil(Math.min(half, 600 / zoom + 20) / 17);
+  for (let j = -6; j <= 6; j++) {
+    for (let i = -cols; i <= cols; i++) {
+      const x = i * 17, y = j * 17;
+      const noise = Math.sin(84 * i + 31 * j) * Math.cos(35 * j + 42 * i);
+      const d = Math.hypot(x, y) / radius;
+      const wave = 12 * Math.sin(i * .53 + t * 8) + 21 * noise;
+      const wet = smooth(122, 165, y + 304 * fill + wave);
+      const glow = Math.exp(-d * d * .85) * (.44 + .32 * noise + .14 * Math.sin(t * 7 + i));
+      const light = mix(glow, .65 + .21 * noise, wet);
+      const power = mix(light, Math.exp(-d * d * 3), macro);
+      const swirl = smooth(23.39 + .12 * noise, 24.05 + .13 * noise, t);
+      const angle = swirl * (1.26 + .62 * noise);
+      const u = (x * Math.cos(angle) - y * Math.sin(angle)) * (1 - swirl);
+      const v = (x * Math.sin(angle) + y * Math.cos(angle)) * (1 - swirl);
+      const a = 7.1 * (1 - swirl);
+      if (a <= .05) continue;
+      ctx.fillStyle = colors[Math.round(47 * clamp(power))];
+      ctx.beginPath();
+      ctx.roundRect(u - a, v - a, a * 2, a * 2, a * .27);
+      ctx.fill();
+      if (zoom > 5) {
+        ctx.strokeStyle = 'rgba(255,255,255,.24)';
+        ctx.lineWidth = .23;
+        ctx.stroke();
+      }
+    }
+  }
+  ctx.restore();
+
+  // 字越过按钮边界时换成深墨色，跨越黑白两种底色仍可读。
+  function drawText(outside) {
+    ctx.save();
+    if (!outside) ctx.clip(body);
+    ctx.fillStyle = outside ? dark : '#ffffff';
+    for (const [i, l] of letters.entries()) {
+      const p = clamp((t - l.start) / .54);
+      if (p >= 1 || !l.ch.trim()) continue;
+      const fromX = 210 - halfWidth(Math.min(t, l.start)) + l.x;
+      const x = mix(fromX, planeX, p * p * (2 - p));
+      const y = -4 * p * (1 - p) * (186 + (i % 3) * 28);
+      const s = 1 - smooth(.57, 1, p);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.sin(Math.PI * p) * (i % 2 ? .34 : -.42));
+      ctx.scale(s, s);
+      ctx.fillText(l.ch, 0, size * .05);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+  ctx.globalAlpha = reveal;
+  drawText(true);
+  drawText(false);
+  const cursor = smooth(21.89, 22.07, t) * (1 - smooth(22.96, 23.2, t));
+  if (cursor > 0) {
+    ctx.fillStyle = mint;
+    ctx.beginPath();
+    ctx.roundRect(half - 71, -47 * cursor, 8, 94 * cursor, 4);
+    ctx.fill();
+  }
+  ctx.translate(planeX, 5 * kick);
+  ctx.rotate(.09 * Math.sin(t * 13) * fill * (1 - load) - .78 * load + .18 * kick);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill(new Path2D('M-49 -9 Q-55 -12 -48 -16 L45 -48 Q52 -51 49 -42 L15 48 Q12 55 8 48 L-9 11 L28 -27 L-16 5 Z'));
+  ctx.fillStyle = '#bce7e6';
+  ctx.fill(new Path2D('M-15 5 L28 -27 L-9 11 L-2 26 L-14 36 Z'));
+  ctx.restore();
+
+  if (t > 24.33) {
+    const rise = clamp((t - 24.33) / .62);
+    for (let i = 0; i < 6; i++) {
+      const p = clamp((rise - .044 * i) / .56);
+      const w = 13 * Math.sin(p * Math.PI);
+      ctx.fillStyle = mint;
+      ctx.fillRect(600 + Math.sin(i * 5) * p * 61 - w / 2, 423 - 135 * p, w, w);
+    }
+    orb(600, 240 + 185 * Math.pow(1 - rise, 2.5), 48 * smooth(0, .42, rise), cfg.accent);
+  }
+}
+
+const canvas = document.querySelector('canvas');
+const ctx = canvas.getContext('2d', { alpha: false });
+const artwork = [null, null, null, null];
+const play = document.querySelector('button'), scrub = document.querySelector('input');
+const exportMode = new URLSearchParams(location.search).has('render');
+const duration = cfg.duration;
+const sequence = [[12.55, drawInk], [16.15, drawIcons], [20.6, drawSurface],
+                  [24.95, drawButton], [Infinity, drawSignOff]];
+const clockText = t => String(Math.floor(t / 60)).padStart(2, '0') + ':' +
+  String(Math.floor(t % 60)).padStart(2, '0');
+let elapsed = 0, raf = 0, start = 0;
+const exposure = document.createElement('canvas');
+const accumulator = exposure.getContext('2d',{alpha:false});
+window.setWidth = w => {
+  canvas.width = w;
+  canvas.height = w * .75;
+};
+function scene(t) {
+  ctx.save();
+  ctx.setTransform(canvas.width / 1200, 0, 0, canvas.height / 900, 0, 0);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, 1200, 900);
+  const draw = sequence.find(([end]) => t < end)[1];
+  draw(t);
+  ctx.restore();
+}
+// 快速跟拍和推拉时做短曝光采样。每次从当前时间重算，暂停、回拖和输出无历史残影。
+function expose(t) {
+  const fast = [[4.3,6.1],[8.6,9.19],[9.86,11.83],[12.54,12.91],
+                [15.78,16.12],[19.8,20.31],[20.8,21.4],[25,26.9]];
+  if (!fast.some(([a,b]) => t>=a && t<=b)) return scene(t);
+  if (exposure.width !== canvas.width) {
+    exposure.width = canvas.width;
+    exposure.height = canvas.height;
+  }
+  for (let i=0; i<5; i++) {
+    scene(t + (i-2)*.0018);
+    accumulator.globalAlpha = 1/(i+1);
+    accumulator.drawImage(canvas,0,0);
+  }
+  ctx.drawImage(exposure,0,0);
+}
+window.seek = seconds => {
+  elapsed = Math.min(duration, Math.max(0, seconds));
+  // 预留落版阅读时间。短片优先压缩运动，默认片长下即原时间轴。
+  const stop = Math.min(duration * .14, 2.35);
+  const t = elapsed < duration - stop ? 28.55 * elapsed / (duration - stop) : 28.55;
+  expose(t);
+  if (!exportMode) {
+    scrub.value = elapsed;
+    document.querySelector('output').textContent = clockText(elapsed) + ' / ' + clockText(duration);
+  }
+};
+function pause() {
+  cancelAnimationFrame(raf);
+  raf = 0;
+  play.setAttribute('aria-label', elapsed >= duration ? '重播' : '播放');
+  play.querySelector('path').setAttribute('d', 'M5 2L22 12L5 22Z');
+}
+function step(now) {
+  window.seek((now - start) / 1000);
+  if (elapsed >= duration) pause();
+  else raf = requestAnimationFrame(step);
+}
+function toggle() {
+  if (raf) return pause();
+  if (elapsed >= duration) window.seek(0);
+  start = performance.now() - elapsed * 1000;
+  play.setAttribute('aria-label', '暂停');
+  play.querySelector('path').setAttribute('d', 'M4 3H10V21H4Z M14 3H20V21H14Z');
+  raf = requestAnimationFrame(step);
+}
+window.ready = (async () => {
+  document.documentElement.style.setProperty('--ink', cfg.ink);
+  document.title = cfg.name + ' · 墨滴小传';
+  canvas.setAttribute('aria-label', [cfg.greeting, cfg.name, cfg.role].join(' '));
+  await Promise.all(cfg.artwork.map(async (url, i) => {
+    if (!url) return;
+    const img = new Image();
+    img.src = url;
+    try { await img.decode(); }
+    catch { throw new Error('第 ' + (i+1) + ' 张作品图解码失败'); }
+    artwork[i] = img;
+  }));
+  await document.fonts.ready;
+  prepareStroke();
+  scrub.max = duration;
+  window.seek(0);
+  if (exportMode) return;
+  play.onclick = toggle;
+  canvas.onclick = toggle;
+  scrub.oninput = () => {
+    pause();
+    window.seek(Number(scrub.value));
+  };
+  document.addEventListener('keydown', e => {
+    if (e.code === 'Space' && e.target !== play) { e.preventDefault(); toggle(); }
+  });
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) toggle();
+})();
+window.ready.catch(e => {
+  const message = document.querySelector('#error');
+  message.textContent = e.message;
+  message.hidden = false;
+});
+
+</script>
+</html>

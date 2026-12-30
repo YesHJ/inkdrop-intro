@@ -43,9 +43,11 @@ The film runs 30.9 s at 30 fps (60 fps in the Ivar example). Times are approxima
 
 ## Try the demo
 
-**Live:** https://yeshj.github.io/inkdrop-intro/
+**Live (default sample):** https://yeshj.github.io/inkdrop-intro/
 
-**Offline:** open [`demo/index.html`](demo/index.html) in any modern browser. It is one standalone file — no build step, no network requests, no dependencies.
+**Live (Ivar Quist launch film):** https://yeshj.github.io/inkdrop-intro/examples/ivar-quist/
+
+**Offline:** open [`demo/index.html`](demo/index.html) or [`examples/ivar-quist/index.html`](examples/ivar-quist/index.html) in any modern browser. Each is one standalone file — no build step, no network requests, no dependencies.
 
 - Click the frame or press **Space** to play / pause; drag the timeline to scrub.
 - `window.seek(seconds)` jumps to any point; `?render` turns on export mode and hides the player controls.
@@ -80,7 +82,7 @@ Copy `assets/brief.json`, change the fields below, and pass it with `--config`. 
 | `ink`, `accent`, `mint` | Deep ink color, warm highlight, dot-matrix highlight — `#rrggbb` each. Keep the ink readable on white. The fan palette is defined separately in `assets/optics.js`. |
 | `duration` | Total seconds, default 30.9. Timing scales proportionally, with up to 2.35 s of stillness at the end. For much shorter cuts, delete scenes and reconnect the motion instead of speeding everything up. |
 
-The Ivar Quist launch film is a customized copy of the skill (keycap surfaces, an IQ monogram, a longer signature sample). Its project is in [`examples/ivar-quist/`](examples/ivar-quist/) and renders exactly as shipped; see that folder's README for what changed.
+The Ivar Quist launch film is a customized copy of the skill (keycap surfaces, an IQ monogram, a longer signature sample). Its project is in [`examples/ivar-quist/`](examples/ivar-quist/) and renders exactly as shipped; the rendered standalone player is [`examples/ivar-quist/index.html`](examples/ivar-quist/index.html) (live at https://yeshj.github.io/inkdrop-intro/examples/ivar-quist/), and a downloadable copy of the project is [`examples/ivar-quist/Ivar_Quist-project.zip`](examples/ivar-quist/Ivar_Quist-project.zip). See that folder's README for what changed.
 
 ## Export stills and video
 
@@ -113,7 +115,7 @@ python3 scripts/render.py --out ../../out-ivar --video --width 1440 --fps 60 --s
 ├── assets/                   brief.json, Canvas modules, player shell
 ├── references/direction.md   shot-by-shot direction, composition, 3D notes
 ├── scripts/render.py         exporter: HTML, stills, silent MP4
-├── examples/ivar-quist/      customized copy of the skill used for the launch film
+├── examples/ivar-quist/      customized copy of the skill, standalone player index.html, project zip
 ├── agents/openai.yaml        interface metadata for Codex-style skill pickers
 └── media/                    overview, eight 1440×1080 stills, intro.mp4, ivar-quist.mp4, ivar-quist-preview.png
 ```
